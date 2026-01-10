@@ -1,0 +1,44 @@
+[project]
+name = "agenticrag"
+version = "0.1.0"
+description = "Multi-agent chatbot using LangGraph + RAG + MCP + long-term memory"
+requires-python = ">=3.11"
+readme = "README.md"
+license = {text = "UNLICENSED"}
+authors = [{name = "Your Name"}]
+
+dependencies = [
+  "langgraph>=0.2.0",
+  "langchain>=0.2.0",
+  "langchain-openai>=0.1.0",
+  "langchain-google-genai>=1.0.0",
+  "langchain-groq>=0.1.0",
+  "langchain-mistralai>=0.1.0",
+  "langchain-community>=0.2.0",
+  "langchain-text-splitters>=0.2.0",
+  "langchain-chroma>=0.1.0",
+  "chromadb>=0.5.0",
+  "pydantic>=2.6.0",
+  "python-dotenv>=1.0.1",
+  "rich>=13.7.1",
+  "mcp>=1.0.0",
+]
+
+[project.scripts]
+agenticrag-chat = "agentic_rag.cli:main"
+agenticrag-ingest = "agentic_rag.ingest:main"
+agenticrag-mcp = "agentic_rag.mcp_server:main"
+agenticrag-mcp-std = "agentic_rag.mcp_server_std:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
