@@ -6,18 +6,45 @@ from langchain_core.messages import HumanMessage
 from rich.console import Console
 
 from .config import load_settings
-from .graph import build_graph
-from .memory import SqliteLongTermMemory
+from .runtime import get_runtime
 
 
 def main() -> None:
     console = Console()
-    settings = load_settings()
+
+    with console.status("Loading configuration (.env)…", spinner="dots"):
+        settings = load_settings()
+
+    try:
+        with console.status(
+            (
+                "Initializing runtime… "
+                f"(LLM_PROVIDER={settings.llm_provider}, LLM_MODEL={settings.llm_model})"
+            ),
+            spinner="dots",
+        ):
+            rt = get_runtime()
+
+        # Preload LLM early so configuration issues are caught before the chat loop.
+        with console.status("Warming up LLM…", spinner="dots"):
+            rt.preload()
+
+        console.print(
+            f"[green]Ready.[/green] LLM={settings.llm_provider}/{settings.llm_model} | "
+            f"Embeddings={settings.embeddings_provider or 'openai'}/{settings.embeddings_model or '(auto)'}"
+        )
+    except Exception as e:  # noqa: BLE001
+        console.print(f"[red]Startup failed:[/red] {e}")
+        console.print(
+            "Fix options:\n"
+            "- For Gemini: set GOOGLE_API_KEY and LLM_PROVIDER=gemini\n"
+            "- For LM Studio: set LLM_PROVIDER=lmstudio and OPENAI_BASE_URL=http://localhost:1234/v1\n"
+        )
+        raise SystemExit(2)
 
     session_id = str(uuid.uuid4())
-    memory = SqliteLongTermMemory(settings.memory_db)
-
-    app = build_graph(settings)
+    memory = rt.memory
+    app = rt.graph
 
     console.print("AgenticRAG chat. Type 'exit' to quit.")
 
@@ -45,7 +72,11 @@ def main() -> None:
             if isinstance(m, HumanMessage):
                 normalized.append(m)
             else:
-                normalized.append(__import__("langchain_core.messages").messages.AIMessage(content=m["content"]))
+                normalized.append(
+                    __import__("langchain_core.messages").messages.AIMessage(
+                        content=m["content"]
+                    )
+                )
 
         state = {
             "messages": normalized,
@@ -54,13 +85,19 @@ def main() -> None:
         }
 
         try:
-            out = app.invoke(state)
+            with console.status("Thinking…", spinner="dots"):
+                out = app.invoke(state)
+
             ai_msg = out["messages"][-1].content
             memory.append_turn(session_id, "assistant", ai_msg)
             console.print(f"\nAssistant> {ai_msg}")
         except Exception as e:  # noqa: BLE001
             msg = str(e)
-            if "resource_exhausted" in msg.lower() or "quota" in msg.lower() or "429" in msg:
+            if (
+                "resource_exhausted" in msg.lower()
+                or "quota" in msg.lower()
+                or "429" in msg
+            ):
                 console.print(
                     "\n[red]LLM request failed due to quota/rate-limit.[/red]\n"
                     "Fix options:\n"

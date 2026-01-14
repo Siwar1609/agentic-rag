@@ -22,6 +22,13 @@ dependencies = [
   "python-dotenv>=1.0.1",
   "rich>=13.7.1",
   "mcp>=1.0.0",
+  "fastapi>=0.115.0",
+  "uvicorn>=0.40.0",
+  "openpyxl>=3.1.0",
+  "xlrd>=2.0.1",
+  "python-pptx>=0.6.0",
+  "pypdf>=4.0.0",
+  "python-docx>=1.1.0",
 ]
 
 [project.scripts]
@@ -29,6 +36,8 @@ agenticrag-chat = "agentic_rag.cli:main"
 agenticrag-ingest = "agentic_rag.ingest:main"
 agenticrag-mcp = "agentic_rag.mcp_server:main"
 agenticrag-mcp-std = "agentic_rag.mcp_server_std:main"
+agenticrag-api = "agentic_rag.fastapi_server:main"
+agenticrag-mcp-http = "agentic_rag.mcp_server_http:main"
 
 [build-system]
 requires = ["setuptools>=68"]

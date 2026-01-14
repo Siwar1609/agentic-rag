@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Any, Literal, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
@@ -20,8 +21,10 @@ class AgentState(TypedDict):
 Route = Literal["rag", "tool", "direct"]
 
 
-def build_graph(settings) -> Any:  # settings is Settings, but keep import-light
-    llm = build_llm(settings)
+def build_graph(
+    settings, llm: Any | None = None
+) -> Any:  # settings is Settings, but keep import-light
+    llm = llm or build_llm(settings)
 
     def _get_retriever():
         embeddings = build_embeddings(settings)
@@ -30,7 +33,10 @@ def build_graph(settings) -> Any:  # settings is Settings, but keep import-light
 
     def supervisor(state: AgentState) -> dict[str, Any]:
         """Route the user request to RAG, MCP tools, or direct answer."""
-        user_msg = next((m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), None)
+        user_msg = next(
+            (m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)),
+            None,
+        )
         question = user_msg.content if user_msg else ""
 
         prompt = [
@@ -38,23 +44,29 @@ def build_graph(settings) -> Any:  # settings is Settings, but keep import-light
                 content=(
                     "You are a supervisor that routes user requests. "
                     "Return exactly one token: rag, tool, or direct.\n\n"
-                    "Choose rag when the answer likely requires consulting local documents.\n"
+                    "Default to rag (docs-first).\n"
                     "Choose tool when you need to read/list/search files.\n"
-                    "Choose direct for general reasoning or chit-chat."
+                    "Choose direct only for greetings, chit-chat, or purely general knowledge that does not need local docs.\n"
+                    "Choose tool when you need to read/list/search files.\n"
+                    "If unsure between rag and direct, choose rag."
                 )
             ),
             HumanMessage(content=question),
         ]
         route_text = llm.invoke(prompt).content.strip().lower()
-        route: Route = "direct"
-        if "rag" in route_text:
-            route = "rag"
-        elif "tool" in route_text:
+        # Docs-first by default.
+        route: Route = "rag"
+        if "tool" in route_text:
             route = "tool"
+        elif "direct" in route_text:
+            route = "direct"
         return {"route": route}
 
     def rag_agent(state: AgentState) -> dict[str, Any]:
-        user_msg = next((m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), None)
+        user_msg = next(
+            (m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)),
+            None,
+        )
         question = user_msg.content if user_msg else ""
 
         try:
@@ -83,10 +95,33 @@ def build_graph(settings) -> Any:  # settings is Settings, but keep import-light
                 *state["messages"],
             ]
             answer = llm.invoke(prompt).content
-            return {"messages": state["messages"] + [AIMessage(content=answer)]}
-        context = "\n\n".join([
-            f"SOURCE: {d.metadata.get('source','unknown')}\n{d.page_content}" for d in docs
-        ])
+            return {
+                "messages": state["messages"]
+                + [AIMessage(content=f"{answer}\n\nSources : none")]
+            }
+
+        if not docs:
+            answer = llm.invoke(state["messages"]).content
+            return {
+                "messages": state["messages"]
+                + [AIMessage(content=f"{answer}\n\nSources : none")]
+            }
+
+        sources: list[str] = []
+        for d in docs:
+            src = d.metadata.get("source") if hasattr(d, "metadata") else None
+            if not src:
+                continue
+            sources.append(os.path.basename(str(src)))
+        # Deduplicate while keeping order.
+        seen: set[str] = set()
+        sources = [s for s in sources if not (s in seen or seen.add(s))]
+        context = "\n\n".join(
+            [
+                f"SOURCE: {d.metadata.get('source','unknown')}\n{d.page_content}"
+                for d in docs
+            ]
+        )
 
         prompt = [
             SystemMessage(
@@ -98,10 +133,20 @@ def build_graph(settings) -> Any:  # settings is Settings, but keep import-light
             *state["messages"],
         ]
         answer = llm.invoke(prompt).content
-        return {"messages": state["messages"] + [AIMessage(content=answer)]}
+        return {
+            "messages": state["messages"]
+            + [
+                AIMessage(
+                    content=f"{answer}\n\nSources : {', '.join(sources) if sources else 'none'}"
+                )
+            ]
+        }
 
     def tool_agent(state: AgentState) -> dict[str, Any]:
-        user_msg = next((m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), None)
+        user_msg = next(
+            (m for m in reversed(state["messages"]) if isinstance(m, HumanMessage)),
+            None,
+        )
         question = user_msg.content if user_msg else ""
 
         with McpClient(settings.mcp_server_command, settings.mcp_server_args) as mcp:
@@ -112,8 +157,8 @@ def build_graph(settings) -> Any:  # settings is Settings, but keep import-light
                 SystemMessage(
                     content=(
                         "You can use tools by responding with JSON only.\n"
-                        "Schema: {\"tool\": <name>, \"arguments\": {..}}\n"
-                        "If no tool is needed, respond with {\"tool\": null}.\n\n"
+                        'Schema: {"tool": <name>, "arguments": {..}}\n'
+                        'If no tool is needed, respond with {"tool": null}.\n\n'
                         f"Available tools:\n{tool_list}"
                     )
                 ),
@@ -128,7 +173,10 @@ def build_graph(settings) -> Any:  # settings is Settings, but keep import-light
             tool_name = data.get("tool")
             if not tool_name:
                 answer = llm.invoke(state["messages"]).content
-                return {"messages": state["messages"] + [AIMessage(content=answer)]}
+                return {
+                    "messages": state["messages"]
+                    + [AIMessage(content=f"{answer}\n\nSources : none")]
+                }
 
             result = mcp.call_tool(str(tool_name), dict(data.get("arguments") or {}))
             answer_prompt = [
@@ -142,7 +190,10 @@ def build_graph(settings) -> Any:  # settings is Settings, but keep import-light
                 *state["messages"],
             ]
             answer = llm.invoke(answer_prompt).content
-            return {"messages": state["messages"] + [AIMessage(content=answer)]}
+            return {
+                "messages": state["messages"]
+                + [AIMessage(content=f"{answer}\n\nSources : none")]
+            }
 
     def direct_agent(state: AgentState) -> dict[str, Any]:
         answer = llm.invoke(
@@ -156,7 +207,10 @@ def build_graph(settings) -> Any:  # settings is Settings, but keep import-light
                 *state["messages"],
             ]
         ).content
-        return {"messages": state["messages"] + [AIMessage(content=answer)]}
+        return {
+            "messages": state["messages"]
+            + [AIMessage(content=f"{answer}\n\nSources : none")]
+        }
 
     graph = StateGraph(AgentState)
     graph.add_node("supervisor", supervisor)
