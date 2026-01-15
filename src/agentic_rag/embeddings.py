@@ -115,7 +115,7 @@ def build_embeddings(settings: Settings) -> Any:
     - EMBEDDINGS_PROVIDER: openai | lmstudio | openai_compatible
     - EMBEDDINGS_MODEL: model name available on that endpoint
     - OPENAI_API_KEY (optional for LM Studio)
-    - OPENAI_BASE_URL (required for LM Studio)
+    - EMBEDDINGS_BASE_URL (recommended for LM Studio; defaults to OPENAI_BASE_URL)
     """
 
     provider = (settings.embeddings_provider or "openai").lower()
@@ -143,12 +143,14 @@ def build_embeddings(settings: Settings) -> Any:
             )
 
         # LM Studio / OpenAI-compatible
-        if not settings.openai_base_url:
+        base_url = settings.embeddings_base_url or settings.openai_base_url
+        if not base_url:
             raise RuntimeError(
-                "OPENAI_BASE_URL is not set (required for LM Studio/OpenAI-compatible embeddings)."
+                "EMBEDDINGS_BASE_URL is not set (required for LM Studio/OpenAI-compatible embeddings). "
+                "Set EMBEDDINGS_BASE_URL (or OPENAI_BASE_URL for backward compatibility)."
             )
         return OpenAICompatibleHttpEmbeddings(
-            base_url=settings.openai_base_url,
+            base_url=base_url,
             model=settings.embeddings_model,
             api_key=settings.openai_api_key or None,
         )

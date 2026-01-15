@@ -16,6 +16,7 @@ class Settings:
 
     embeddings_provider: str
     embeddings_model: str
+    embeddings_base_url: str
 
     # Provider-specific credentials/config
     openai_api_key: str
@@ -41,7 +42,9 @@ def load_settings() -> Settings:
         if llm_provider == "gemini":
             llm_model = "gemini-2.5-pro"
         elif llm_provider in {"openai", "lmstudio", "openai_compatible"}:
-            llm_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
+            llm_model = (
+                os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
+            )
         else:
             # Keep a safe, explicit default for other providers.
             llm_model = "gemini-2.5-pro"
@@ -57,6 +60,7 @@ def load_settings() -> Settings:
 
     embeddings_provider = os.getenv("EMBEDDINGS_PROVIDER", "").strip().lower()
     embeddings_model = os.getenv("EMBEDDINGS_MODEL", "").strip()
+    embeddings_base_url = os.getenv("EMBEDDINGS_BASE_URL", "").strip()
 
     # Reasonable defaults:
     # - If chat is LM Studio/openai-compatible, default embeddings provider to that.
@@ -69,7 +73,13 @@ def load_settings() -> Settings:
 
     # Default embeddings model only for OpenAI (LM Studio varies by loaded model).
     if not embeddings_model and embeddings_provider == "openai":
-        embeddings_model = os.getenv("OPENAI_EMBEDDINGS_MODEL", "text-embedding-3-small").strip()
+        embeddings_model = os.getenv(
+            "OPENAI_EMBEDDINGS_MODEL", "text-embedding-3-small"
+        ).strip()
+
+    # Back-compat: if EMBEDDINGS_BASE_URL is not specified, reuse OPENAI_BASE_URL.
+    if not embeddings_base_url:
+        embeddings_base_url = openai_base_url
 
     chroma_dir = os.getenv("CHROMA_DIR", ".chroma").strip()
     memory_db = os.getenv("MEMORY_DB", ".memory/memory.sqlite3").strip()
@@ -86,6 +96,7 @@ def load_settings() -> Settings:
         llm_fallback_model=llm_fallback_model,
         embeddings_provider=embeddings_provider,
         embeddings_model=embeddings_model,
+        embeddings_base_url=embeddings_base_url,
         openai_api_key=openai_api_key,
         openai_base_url=openai_base_url,
         google_api_key=google_api_key,

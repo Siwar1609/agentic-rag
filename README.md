@@ -41,6 +41,12 @@ RAG note for LM Studio:
 	- `EMBEDDINGS_PROVIDER=lmstudio`
 	- `EMBEDDINGS_MODEL=<a model name shown by GET http://localhost:1234/v1/models>`
 
+Important (LM Studio model swapping):
+
+- Many LM Studio setups only keep *one* model loaded per server. If embedding requests cause your chat model to unload, run a second server/port for embeddings and set:
+	- `OPENAI_BASE_URL=http://localhost:1234/v1` (chat)
+	- `EMBEDDINGS_BASE_URL=http://localhost:1235/v1` (embeddings)
+
 - Gemini
 	- `LLM_PROVIDER=gemini`
 	- `LLM_MODEL=gemini-2.5-pro`

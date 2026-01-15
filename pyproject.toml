@@ -38,6 +38,8 @@ agenticrag-mcp = "agentic_rag.mcp_server:main"
 agenticrag-mcp-std = "agentic_rag.mcp_server_std:main"
 agenticrag-api = "agentic_rag.fastapi_server:main"
 agenticrag-mcp-http = "agentic_rag.mcp_server_http:main"
+agenticrag-http = "agentic_rag.combined_http_server:main"
+agenticrag-start = "agentic_rag.launcher:main"
 
 [build-system]
 requires = ["setuptools>=68"]

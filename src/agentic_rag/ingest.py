@@ -6,12 +6,14 @@ from typing import Any
 
 from rich.console import Console
 
-from .config import load_settings
+from .config import Settings, load_settings
 from .embeddings import build_embeddings
 from .rag import ingest_paths
 
 
-def _preflight_embeddings(console: Console, embeddings: Any) -> None:
+def _preflight_embeddings(
+    console: Console, embeddings: Any, settings: Settings
+) -> None:
     """Fail fast with a clear message if the embeddings endpoint is unreachable."""
 
     try:
@@ -35,17 +37,28 @@ def _preflight_embeddings(console: Console, embeddings: Any) -> None:
 
         if is_connection_refused:
             console.print("[bold red]Embeddings connection error.[/bold red]")
+            provider = (settings.embeddings_provider or "").strip() or "(unset)"
+            model = (settings.embeddings_model or "").strip() or "(unset)"
+            # For OpenAI-compatible servers, embeddings_base_url is the real target.
+            target_url = (
+                settings.embeddings_base_url
+                if provider.lower() in {"lmstudio", "openai_compatible"}
+                else "https://api.openai.com/v1"
+            )
             console.print(
                 "This usually means your OpenAI-compatible server (LM Studio / etc) is not running, "
-                "or `OPENAI_BASE_URL` is pointing at a local port that isn't listening."
+                "or the configured embeddings base URL is pointing at a local port that isn't listening."
+            )
+            console.print(
+                f"\nCurrent embeddings config: PROVIDER={provider} | MODEL={model} | BASE_URL={target_url}"
             )
             console.print("\nFix options:")
             console.print(
-                "- If you want OpenAI: unset `OPENAI_BASE_URL` and ensure `OPENAI_API_KEY` is set."
+                "- If you want OpenAI: set `EMBEDDINGS_PROVIDER=openai` and ensure `OPENAI_API_KEY` is set."
             )
             console.print(
                 "- If you want LM Studio/OpenAI-compatible: start the server and set "
-                "`EMBEDDINGS_PROVIDER=lmstudio` (or `openai_compatible`), plus `OPENAI_BASE_URL` and `EMBEDDINGS_MODEL`."
+                "`EMBEDDINGS_PROVIDER=lmstudio` (or `openai_compatible`), plus `EMBEDDINGS_BASE_URL` and `EMBEDDINGS_MODEL`."
             )
             console.print(
                 "- If you just want to run locally (no network): set `EMBEDDINGS_PROVIDER=hash` (quality is limited)."
@@ -122,7 +135,7 @@ def main(argv: list[str] | None = None) -> None:
     except Exception as e:  # noqa: BLE001
         raise SystemExit(f"Embeddings config error: {e}")
 
-    _preflight_embeddings(console, embeddings)
+    _preflight_embeddings(console, embeddings, settings)
 
     ingest_targets = args.paths or [settings.docs_dir]
     ingest_targets = [os.path.abspath(os.path.normpath(p)) for p in ingest_targets]

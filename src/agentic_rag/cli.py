@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import uuid
 
 from langchain_core.messages import HumanMessage
@@ -9,7 +10,29 @@ from .config import load_settings
 from .runtime import get_runtime
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        prog="agenticrag-chat",
+        description="Interactive AgenticRAG chatbot CLI",
+    )
+    parser.add_argument(
+        "--no-preload",
+        action="store_true",
+        help="(No-op) Kept for compatibility with the launcher.",
+    )
+    emb_group = parser.add_mutually_exclusive_group()
+    emb_group.add_argument(
+        "--preload-embeddings",
+        action="store_true",
+        help="(Deprecated; embeddings are preloaded by default)",
+    )
+    emb_group.add_argument(
+        "--no-preload-embeddings",
+        action="store_true",
+        help="(No-op) Kept for compatibility with the launcher.",
+    )
+    args = parser.parse_args(argv)
+
     console = Console()
 
     with console.status("Loading configuration (.env)…", spinner="dots"):
@@ -25,13 +48,9 @@ def main() -> None:
         ):
             rt = get_runtime()
 
-        # Preload LLM early so configuration issues are caught before the chat loop.
-        with console.status("Warming up LLM…", spinner="dots"):
-            rt.preload()
-
         console.print(
-            f"[green]Ready.[/green] LLM={settings.llm_provider}/{settings.llm_model} | "
-            f"Embeddings={settings.embeddings_provider or 'openai'}/{settings.embeddings_model or '(auto)'}"
+            "[green]Ready.[/green] "
+            "(Model warmup is performed only by the launcher; this CLI does not preload.)"
         )
     except Exception as e:  # noqa: BLE001
         console.print(f"[red]Startup failed:[/red] {e}")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from langchain_core.messages import HumanMessage
@@ -7,6 +8,29 @@ from mcp.server.fastmcp import FastMCP
 
 from .rag import ingest_docs, ingest_paths
 from .runtime import ensure_session_id, get_runtime
+
+
+def _format_sources_text(sources: list[dict[str, Any]] | None) -> str:
+    if not sources:
+        return "Sources: none"
+    lines: list[str] = ["Sources:"]
+    for s in sources:
+        sid = s.get("id")
+        src = s.get("source") or s.get("raw_source") or "unknown"
+        locs = s.get("locations") or []
+        loc_suffix = f" ({'; '.join(locs)})" if locs else ""
+        prefix = f"- [{sid}] " if sid is not None else "- "
+        lines.append(f"{prefix}{src}{loc_suffix}")
+    return "\n".join(lines)
+
+
+_SOURCES_TAIL_RE = re.compile(r"\n+Sources:\s*(?:.|\n)*\Z", flags=re.IGNORECASE)
+
+
+def _normalize_answer_with_sources(answer: str, sources_text: str) -> str:
+    base = (answer or "").rstrip()
+    base = _SOURCES_TAIL_RE.sub("", base).rstrip()
+    return f"{base}\n\n{sources_text}" if base else sources_text
 
 
 def register_tools(mcp: FastMCP) -> None:
@@ -193,5 +217,19 @@ def register_tools(mcp: FastMCP) -> None:
         }
         out = runtime.graph.invoke(state)
         ai_msg = out["messages"][-1].content
-        runtime.memory.append_turn(sid, "assistant", ai_msg)
-        return {"session_id": sid, "answer": ai_msg}
+        sources = out.get("sources") or []
+        sources_text = _format_sources_text(sources)
+
+        # Always return a single normalized Sources block at the bottom.
+        answer = _normalize_answer_with_sources(str(ai_msg), sources_text)
+
+        # Store without sources tail for compact memory.
+        runtime.memory.append_turn(
+            sid, "assistant", _SOURCES_TAIL_RE.sub("", str(ai_msg)).rstrip()
+        )
+        return {
+            "session_id": sid,
+            "answer": answer,
+            "sources": sources,
+            "sources_text": sources_text,
+        }

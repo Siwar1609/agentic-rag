@@ -6,7 +6,7 @@ import sys
 from mcp.server.fastmcp import FastMCP
 
 from .mcp_tools import register_tools
-from .runtime import get_runtime
+from .runtime import preload_runtime
 
 
 mcp = FastMCP("agenticrag")
@@ -33,6 +33,22 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Print a short usage note and exit.",
     )
+    parser.add_argument(
+        "--no-preload",
+        action="store_true",
+        help="Skip LLM warmup at startup.",
+    )
+    emb_group = parser.add_mutually_exclusive_group()
+    emb_group.add_argument(
+        "--preload-embeddings",
+        action="store_true",
+        help="(Deprecated; embeddings are preloaded by default)",
+    )
+    emb_group.add_argument(
+        "--no-preload-embeddings",
+        action="store_true",
+        help="Skip embeddings preflight at startup.",
+    )
     args = parser.parse_args(argv)
 
     if args.about:
@@ -52,11 +68,8 @@ def main(argv: list[str] | None = None) -> None:
             "[agenticrag] MCP stdio server running (waiting for client on stdin/stdout)…\n"
         )
 
-    # Preload models before serving.
-    try:
-        get_runtime().preload()
-    except Exception as e:  # noqa: BLE001
-        sys.stderr.write(f"[agenticrag] Startup preload failed: {e}\n")
+    # NOTE: Model warmup is performed only by the launcher. This server does not
+    # preload on its own to avoid unexpected model loading during requests.
 
     try:
         mcp.run()

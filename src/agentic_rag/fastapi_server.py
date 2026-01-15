@@ -5,6 +5,7 @@ import os
 import sys
 from contextlib import asynccontextmanager
 from typing import Any
+import re
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
@@ -14,19 +15,33 @@ from langchain_core.messages import HumanMessage
 
 from .embeddings import HashEmbeddings
 from .rag import ingest_docs, ingest_paths
-from .runtime import ensure_session_id, get_runtime
+from .runtime import ensure_session_id, get_runtime, preload_runtime
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    v = os.getenv(name)
+    if v is None:
+        return default
+    return v.strip().lower() in {"1", "true", "yes", "y", "on"}
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     # Preload models once at startup so the first request is fast and
     # misconfiguration fails early.
-    runtime = get_runtime()
-    try:
-        runtime.preload()
-    except Exception as e:  # noqa: BLE001
-        # Keep the server running, but surface a clear startup error.
-        sys.stderr.write(f"[agenticrag] Startup preload failed: {e}\n")
+    # NOTE: Model warmup is performed only by the launcher.
+    # These env flags remain for power users, but default to off.
+    preload_llm = _env_flag("AGENTICRAG_PRELOAD_LLM", False)
+    preload_embeddings = _env_flag("AGENTICRAG_PRELOAD_EMBEDDINGS", False)
+
+    if preload_llm or preload_embeddings:
+        try:
+            preload_runtime(
+                preload_llm=preload_llm, preload_embeddings=preload_embeddings
+            )
+        except Exception as e:  # noqa: BLE001
+            # Keep the server running, but surface a clear startup error.
+            sys.stderr.write(f"[agenticrag] Startup preload failed: {e}\n")
     yield
 
 
@@ -97,6 +112,39 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     session_id: str
     answer: str
+    sources: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Sources used to answer (docs-first). Items include id/source/locations.",
+    )
+    sources_text: str = Field(
+        default="Sources: none",
+        description="Human-readable sources block appended to the answer.",
+    )
+
+
+def _format_sources_text(sources: list[dict[str, Any]] | None) -> str:
+    if not sources:
+        return "Sources: none"
+    lines: list[str] = ["Sources:"]
+    for s in sources:
+        sid = s.get("id")
+        src = s.get("source") or s.get("raw_source") or "unknown"
+        locs = s.get("locations") or []
+        loc_suffix = f" ({'; '.join(locs)})" if locs else ""
+        prefix = f"- [{sid}] " if sid is not None else "- "
+        lines.append(f"{prefix}{src}{loc_suffix}")
+    return "\n".join(lines)
+
+
+_SOURCES_TAIL_RE = re.compile(r"\n+Sources:\s*(?:.|\n)*\Z", flags=re.IGNORECASE)
+
+
+def _normalize_answer_with_sources(answer: str, sources_text: str) -> str:
+    """Ensure the returned answer ends with exactly one Sources block."""
+
+    base = (answer or "").rstrip()
+    base = _SOURCES_TAIL_RE.sub("", base).rstrip()
+    return f"{base}\n\n{sources_text}" if base else sources_text
 
 
 class DocsIngestRequest(BaseModel):
@@ -341,8 +389,23 @@ def api_chat(request: ChatRequest) -> dict[str, Any]:
     try:
         out = runtime.graph.invoke(state)
         ai_msg = out["messages"][-1].content
-        runtime.memory.append_turn(session_id, "assistant", ai_msg)
-        return {"session_id": session_id, "answer": ai_msg}
+        sources = out.get("sources") or []
+        sources_text = _format_sources_text(sources)
+
+        answer = _normalize_answer_with_sources(str(ai_msg), sources_text)
+
+        # Store the assistant turn without the appended sources block to keep memory compact.
+        runtime.memory.append_turn(
+            session_id,
+            "assistant",
+            _SOURCES_TAIL_RE.sub("", str(ai_msg)).rstrip(),
+        )
+        return {
+            "session_id": session_id,
+            "answer": answer,
+            "sources": sources,
+            "sources_text": sources_text,
+        }
     except Exception as e:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(e)) from e
 
@@ -402,7 +465,26 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Enable auto-reload for development",
     )
+    parser.add_argument(
+        "--no-preload",
+        action="store_true",
+        help="(No-op) Warmup is handled by the launcher.",
+    )
+    parser.add_argument(
+        "--preload-embeddings",
+        action="store_true",
+        help="(No-op) Warmup is handled by the launcher.",
+    )
+    parser.add_argument(
+        "--no-preload-embeddings",
+        action="store_true",
+        help="(No-op) Warmup is handled by the launcher.",
+    )
     args = parser.parse_args(argv)
+
+    # Keep lifespan preload disabled unless explicitly enabled via env.
+    os.environ.setdefault("AGENTICRAG_PRELOAD_LLM", "0")
+    os.environ.setdefault("AGENTICRAG_PRELOAD_EMBEDDINGS", "0")
 
     sys.stderr.write(
         f"[agenticrag] Starting FastAPI server on http://{args.host}:{args.port}\n"

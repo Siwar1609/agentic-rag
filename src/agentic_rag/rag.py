@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import os
+import re
 from html.parser import HTMLParser
 from typing import Iterable
 
+import chromadb
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -289,6 +291,71 @@ def build_vectorstore(chroma_dir: str, embeddings) -> Chroma:
         embedding_function=embeddings,
         persist_directory=chroma_dir,
     )
+
+
+_WORD_RE = re.compile(r"[a-zA-Z0-9_]+")
+
+
+def _tokenize(text: str) -> set[str]:
+    return {t.lower() for t in _WORD_RE.findall(text or "") if len(t) >= 2}
+
+
+def lexical_retrieve_from_chroma(
+    *, chroma_dir: str, query: str, k: int = 5, max_scan: int = 5000
+) -> list[Document]:
+    """Retrieve documents from the persisted Chroma collection without embeddings.
+
+    This is a fallback path when vector search is unavailable (e.g., embeddings endpoint
+    down or blocked to avoid LM Studio model swapping). It reads stored documents and
+    ranks them by simple keyword overlap.
+    """
+
+    q_tokens = _tokenize(query)
+    if not q_tokens:
+        return []
+
+    client = chromadb.PersistentClient(path=chroma_dir)
+    try:
+        collection = client.get_collection("agenticrag")
+    except Exception:  # noqa: BLE001
+        return []
+
+    total = 0
+    try:
+        total = int(collection.count())
+    except Exception:
+        total = 0
+
+    limit = min(max_scan, total) if total else max_scan
+    try:
+        data = collection.get(
+            include=["documents", "metadatas"],
+            limit=limit,
+        )
+    except TypeError:
+        # Older chromadb versions may not accept `limit`.
+        data = collection.get(include=["documents", "metadatas"])
+
+    docs: list[str] = list(data.get("documents") or [])
+    metas: list[dict] = list(data.get("metadatas") or [])
+    if not docs:
+        return []
+
+    scored: list[tuple[int, int]] = []
+    for i, text in enumerate(docs):
+        tokens = _tokenize(text)
+        score = len(tokens & q_tokens)
+        if score > 0:
+            scored.append((score, i))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    top = scored[: max(1, k)]
+
+    out: list[Document] = []
+    for _, idx in top:
+        meta = metas[idx] if idx < len(metas) and isinstance(metas[idx], dict) else {}
+        out.append(Document(page_content=str(docs[idx] or ""), metadata=dict(meta)))
+    return out
 
 
 def ingest_paths(paths: list[str], chroma_dir: str, embeddings) -> int:
