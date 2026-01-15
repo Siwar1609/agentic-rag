@@ -18,7 +18,7 @@ from .llm import looks_like_rate_limit_error
 from .path_utils import safe_abs_native, safe_abs_standard
 from .rag import ingest_docs, ingest_paths
 from .runtime import ensure_session_id, get_runtime, preload_runtime
-
+from fastapi.middleware.cors import CORSMiddleware
 
 def _env_flag(name: str, default: bool) -> bool:
     v = os.getenv(name)
@@ -54,7 +54,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-
+origins = [
+    "http://localhost:3000",  #  frontend
+    "http://127.0.0.1:3000",
+  
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["*"],  # GET, POST, OPTIONS...
+    allow_headers=["*"],
+)
 def _safe_norm(path: str) -> str:
     """Normalize and make path absolute (standard forward-slash format)."""
     return safe_abs_standard(path)
