@@ -16,6 +16,7 @@ src/agentic_rag/mcp_server_http.py
 src/agentic_rag/mcp_server_std.py
 src/agentic_rag/mcp_tools.py
 src/agentic_rag/memory.py
+src/agentic_rag/path_utils.py
 src/agentic_rag/rag.py
 src/agentic_rag/runtime.py
 src/agenticrag.egg-info/PKG-INFO

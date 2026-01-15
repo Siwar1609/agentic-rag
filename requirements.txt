@@ -1,4 +1,4 @@
--e git+https://github.com/OneEyeX/Agentic-RAG.git@c38938156ecbb633dfaf85416d3340939e564bd5#egg=agenticrag
+#-e git+https://github.com/OneEyeX/Agentic-RAG.git@c38938156ecbb633dfaf85416d3340939e564bd5#egg=agenticrag
 aiohappyeyeballs==2.6.1
 aiohttp==3.13.3
 aiosignal==1.4.0
