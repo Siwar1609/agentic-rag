@@ -14,6 +14,8 @@ from pydantic import BaseModel, Field
 from langchain_core.messages import HumanMessage
 
 from .embeddings import HashEmbeddings
+from .llm import looks_like_rate_limit_error
+from .path_utils import safe_abs_native, safe_abs_standard
 from .rag import ingest_docs, ingest_paths
 from .runtime import ensure_session_id, get_runtime, preload_runtime
 
@@ -54,8 +56,8 @@ app = FastAPI(
 
 
 def _safe_norm(path: str) -> str:
-    """Normalize and make path absolute."""
-    return os.path.abspath(os.path.normpath(path))
+    """Normalize and make path absolute (standard forward-slash format)."""
+    return safe_abs_standard(path)
 
 
 # Request/Response models
@@ -226,36 +228,39 @@ def _friendly_embeddings_http_error(e: Exception) -> tuple[int, dict[str, Any]]:
 # Tool implementations
 def fs_list(path: str) -> dict[str, Any]:
     """List files under a directory."""
-    path = _safe_norm(path)
-    if not os.path.isdir(path):
+    native = safe_abs_native(path)
+    if not os.path.isdir(native):
         raise ValueError(f"Not a directory: {path}")
     items = []
-    for name in os.listdir(path):
-        full = os.path.join(path, name)
+    for name in os.listdir(native):
+        full = os.path.join(native, name)
         items.append({"name": name, "is_dir": os.path.isdir(full)})
     items = sorted(items, key=lambda x: (not x["is_dir"], x["name"]))
-    return {"path": path, "items": items}
+    return {"path": safe_abs_standard(native), "items": items}
 
 
 def fs_read_text(path: str, max_bytes: int = 200_000) -> dict[str, Any]:
     """Read a UTF-8 text file."""
-    path = _safe_norm(path)
-    if not os.path.isfile(path):
+    native = safe_abs_native(path)
+    if not os.path.isfile(native):
         raise ValueError(f"Not a file: {path}")
-    with open(path, "rb") as f:
+    with open(native, "rb") as f:
         data = f.read(max_bytes)
-    return {"path": path, "text": data.decode("utf-8", errors="replace")}
+    return {
+        "path": safe_abs_standard(native),
+        "text": data.decode("utf-8", errors="replace"),
+    }
 
 
 def fs_search_text(root: str, query: str, limit: int = 20) -> dict[str, Any]:
     """Search for a substring in text files under a directory."""
-    root = _safe_norm(root)
-    if not os.path.isdir(root):
+    native_root = safe_abs_native(root)
+    if not os.path.isdir(native_root):
         raise ValueError(f"Not a directory: {root}")
 
     matches: list[dict[str, Any]] = []
     q = query.lower()
-    for base, _, files in os.walk(root):
+    for base, _, files in os.walk(native_root):
         for name in files:
             low = name.lower()
             if not (low.endswith(".txt") or low.endswith(".md") or low.endswith(".py")):
@@ -267,7 +272,7 @@ def fs_search_text(root: str, query: str, limit: int = 20) -> dict[str, Any]:
             except OSError:
                 continue
             if q in text.lower():
-                matches.append({"path": _safe_norm(path)})
+                matches.append({"path": safe_abs_standard(path)})
                 if len(matches) >= limit:
                     return {"query": query, "matches": matches}
     return {"query": query, "matches": matches}
@@ -298,6 +303,7 @@ def api_docs_ingest(request: DocsIngestRequest | None = None) -> dict[str, Any]:
     try:
         req = request or DocsIngestRequest()
         chroma_dir = req.chroma_dir or runtime.settings.chroma_dir
+        chroma_dir_native = safe_abs_native(chroma_dir)
 
         if req.paths:
             ingest_targets = req.paths
@@ -319,18 +325,18 @@ def api_docs_ingest(request: DocsIngestRequest | None = None) -> dict[str, Any]:
         if len(ingest_targets) == 1:
             count = ingest_docs(
                 docs_dir=ingest_targets[0],
-                chroma_dir=chroma_dir,
+                chroma_dir=chroma_dir_native,
                 embeddings=embeddings,
             )
         else:
             count = ingest_paths(
                 paths=ingest_targets,
-                chroma_dir=chroma_dir,
+                chroma_dir=chroma_dir_native,
                 embeddings=embeddings,
             )
         return {
             "paths": [_safe_norm(p) for p in ingest_targets],
-            "chroma_dir": chroma_dir,
+            "chroma_dir": safe_abs_standard(chroma_dir_native),
             "chunks": count,
         }
     except Exception as e:  # noqa: BLE001
@@ -407,6 +413,23 @@ def api_chat(request: ChatRequest) -> dict[str, Any]:
             "sources_text": sources_text,
         }
     except Exception as e:  # noqa: BLE001
+        if looks_like_rate_limit_error(e):
+            provider = getattr(runtime.settings, "llm_provider", "")
+            model = getattr(runtime.settings, "llm_model", "")
+            raise HTTPException(
+                status_code=429,
+                detail={
+                    "error": "LLM quota/rate-limit exceeded",
+                    "provider": provider,
+                    "model": model,
+                    "how_to_fix": [
+                        "Wait and retry.",
+                        "Or switch providers (e.g. set LLM_PROVIDER=lmstudio).",
+                        "Or configure automatic fallback via LLM_FALLBACK_PROVIDER / LLM_FALLBACK_MODEL.",
+                    ],
+                    "detail": str(e),
+                },
+            ) from e
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 

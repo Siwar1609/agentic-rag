@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langgraph.graph import END, StateGraph
 
 from .embeddings import build_embeddings
-from .llm import build_llm
+from .llm import build_llm, looks_like_rate_limit_error
 from .mcp_client import McpClient
 from .rag import build_vectorstore, lexical_retrieve_from_chroma
 
@@ -397,7 +397,27 @@ def build_graph(
                 ),
                 HumanMessage(content=question),
             ]
-            tool_call = llm.invoke(plan_prompt).content.strip()
+            try:
+                tool_call = llm.invoke(plan_prompt).content.strip()
+            except Exception as e:  # noqa: BLE001
+                if looks_like_rate_limit_error(e):
+                    provider = getattr(settings, "llm_provider", "")
+                    model = getattr(settings, "llm_model", "")
+                    answer = (
+                        "The configured LLM is currently rate-limited / out of quota, so I can't plan tool usage right now.\n\n"
+                        "Fix options:\n"
+                        f"- Wait and retry (provider={provider}, model={model})\n"
+                        "- Switch to LM Studio (LLM_PROVIDER=lmstudio)\n"
+                        "- Or set LLM_FALLBACK_PROVIDER / LLM_FALLBACK_MODEL for automatic fallback\n\n"
+                        "If you want, you can still call a tool by sending JSON like:\n"
+                        '{"tool": "fs_list", "arguments": {"path": "D:/AgenticRAG"}}'
+                    )
+                    return {
+                        "messages": state["messages"]
+                        + [AIMessage(content=f"{answer}\n\nSources: none")],
+                        "sources": [],
+                    }
+                raise
             try:
                 data = __import__("json").loads(tool_call)
             except Exception:
@@ -405,7 +425,21 @@ def build_graph(
 
             tool_name = data.get("tool")
             if not tool_name:
-                answer = llm.invoke(state["messages"]).content
+                try:
+                    answer = llm.invoke(state["messages"]).content
+                except Exception as e:  # noqa: BLE001
+                    if looks_like_rate_limit_error(e):
+                        provider = getattr(settings, "llm_provider", "")
+                        model = getattr(settings, "llm_model", "")
+                        answer = (
+                            "The configured LLM is currently rate-limited / out of quota, so I can't answer right now.\n\n"
+                            "Fix options:\n"
+                            f"- Wait and retry (provider={provider}, model={model})\n"
+                            "- Switch to LM Studio (LLM_PROVIDER=lmstudio)\n"
+                            "- Or set LLM_FALLBACK_PROVIDER / LLM_FALLBACK_MODEL for automatic fallback"
+                        )
+                    else:
+                        raise
                 return {
                     "messages": state["messages"]
                     + [AIMessage(content=f"{answer}\n\nSources: none")],
@@ -423,7 +457,20 @@ def build_graph(
                 SystemMessage(content=f"TOOL_RESULT:\n{result}"),
                 *state["messages"],
             ]
-            answer = llm.invoke(answer_prompt).content
+            try:
+                answer = llm.invoke(answer_prompt).content
+            except Exception as e:  # noqa: BLE001
+                if looks_like_rate_limit_error(e):
+                    # Deterministic fallback: return the raw tool result rather than erroring.
+                    rendered = str(result)
+                    if len(rendered) > 4000:
+                        rendered = rendered[:4000].rstrip() + "\n…(truncated)"
+                    answer = (
+                        "Tool executed successfully, but the LLM is currently rate-limited / out of quota so I can't summarize it.\n\n"
+                        f"TOOL_RESULT:\n{rendered}"
+                    )
+                else:
+                    raise
             return {
                 "messages": state["messages"]
                 + [AIMessage(content=f"{answer}\n\nSources: none")],
@@ -431,17 +478,31 @@ def build_graph(
             }
 
     def direct_agent(state: AgentState) -> dict[str, Any]:
-        answer = llm.invoke(
-            [
-                SystemMessage(
-                    content=(
-                        "You are a helpful assistant. Use the user's profile if relevant."
-                    )
-                ),
-                SystemMessage(content=f"PROFILE: {state.get('profile', {})}"),
-                *state["messages"],
-            ]
-        ).content
+        try:
+            answer = llm.invoke(
+                [
+                    SystemMessage(
+                        content=(
+                            "You are a helpful assistant. Use the user's profile if relevant."
+                        )
+                    ),
+                    SystemMessage(content=f"PROFILE: {state.get('profile', {})}"),
+                    *state["messages"],
+                ]
+            ).content
+        except Exception as e:  # noqa: BLE001
+            if looks_like_rate_limit_error(e):
+                provider = getattr(settings, "llm_provider", "")
+                model = getattr(settings, "llm_model", "")
+                answer = (
+                    "The configured LLM is currently rate-limited / out of quota, so I can't answer right now.\n\n"
+                    "Fix options:\n"
+                    f"- Wait and retry (provider={provider}, model={model})\n"
+                    "- Switch to LM Studio (LLM_PROVIDER=lmstudio)\n"
+                    "- Or set LLM_FALLBACK_PROVIDER / LLM_FALLBACK_MODEL for automatic fallback"
+                )
+            else:
+                raise
         return {
             "messages": state["messages"]
             + [AIMessage(content=f"{answer}\n\nSources: none")],

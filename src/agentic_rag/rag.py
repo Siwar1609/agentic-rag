@@ -10,6 +10,8 @@ from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
+from .path_utils import safe_abs_native, safe_abs_standard
+
 
 _TEXT_EXTS: set[str] = {
     ".txt",
@@ -80,6 +82,12 @@ def _read_text(path: str) -> str:
         return f.read()
 
 
+def _doc_source(path: str) -> str:
+    # Store a consistent, forward-slash absolute path in metadata.
+    # This is used for sources reporting and should be stable across OSes.
+    return safe_abs_standard(path)
+
+
 def _load_csv(path: str, delimiter: str) -> list[Document]:
     import csv
 
@@ -89,7 +97,7 @@ def _load_csv(path: str, delimiter: str) -> list[Document]:
         for row in reader:
             rows.append("\t".join([c.strip() for c in row]))
     text = "\n".join(rows)
-    return [Document(page_content=text, metadata={"source": path})]
+    return [Document(page_content=text, metadata={"source": _doc_source(path)})]
 
 
 def _load_excel(path: str) -> list[Document]:
@@ -115,7 +123,10 @@ def _load_excel(path: str) -> list[Document]:
             continue
         text = f"SHEET: {sheet.title}\n" + "\n".join(lines)
         docs.append(
-            Document(page_content=text, metadata={"source": path, "sheet": sheet.title})
+            Document(
+                page_content=text,
+                metadata={"source": _doc_source(path), "sheet": sheet.title},
+            )
         )
     return docs
 
@@ -141,7 +152,10 @@ def _load_xls(path: str) -> list[Document]:
             continue
         text = f"SHEET: {sheet.name}\n" + "\n".join(lines)
         docs.append(
-            Document(page_content=text, metadata={"source": path, "sheet": sheet.name})
+            Document(
+                page_content=text,
+                metadata={"source": _doc_source(path), "sheet": sheet.name},
+            )
         )
     return docs
 
@@ -174,7 +188,7 @@ def _load_powerpoint(path: str) -> list[Document]:
         docs.append(
             Document(
                 page_content="\n".join(parts),
-                metadata={"source": path, "slide": i},
+                metadata={"source": _doc_source(path), "slide": i},
             )
         )
     return docs
@@ -198,7 +212,11 @@ def _load_pdf(path: str) -> list[Document]:
             text = ""
         if not text.strip():
             continue
-        docs.append(Document(page_content=text, metadata={"source": path, "page": i}))
+        docs.append(
+            Document(
+                page_content=text, metadata={"source": _doc_source(path), "page": i}
+            )
+        )
     return docs
 
 
@@ -222,7 +240,9 @@ def _load_docx(path: str) -> list[Document]:
             if any(cells):
                 parts.append("\t".join(cells))
 
-    return [Document(page_content="\n".join(parts), metadata={"source": path})]
+    return [
+        Document(page_content="\n".join(parts), metadata={"source": _doc_source(path)})
+    ]
 
 
 def _load_documents(path: str) -> list[Document]:
@@ -245,7 +265,9 @@ def _load_documents(path: str) -> list[Document]:
     if ext in {".html", ".htm"}:
         parser = _HtmlTextExtractor()
         parser.feed(_read_text(path))
-        return [Document(page_content=parser.text(), metadata={"source": path})]
+        return [
+            Document(page_content=parser.text(), metadata={"source": _doc_source(path)})
+        ]
     if ext in {".yaml", ".yml"}:
         # YAML is optional; fall back to raw text if parsing fails.
         try:
@@ -253,12 +275,19 @@ def _load_documents(path: str) -> list[Document]:
 
             obj = yaml.safe_load(_read_text(path))
             text = yaml.safe_dump(obj, sort_keys=False, allow_unicode=True)
-            return [Document(page_content=text, metadata={"source": path})]
+            return [Document(page_content=text, metadata={"source": _doc_source(path)})]
         except Exception:  # noqa: BLE001
-            return [Document(page_content=_read_text(path), metadata={"source": path})]
+            return [
+                Document(
+                    page_content=_read_text(path),
+                    metadata={"source": _doc_source(path)},
+                )
+            ]
 
     # Default: treat as plain UTF-8 text.
-    return [Document(page_content=_read_text(path), metadata={"source": path})]
+    return [
+        Document(page_content=_read_text(path), metadata={"source": _doc_source(path)})
+    ]
 
 
 def _iter_ingest_files(path: str) -> Iterable[str]:
@@ -268,7 +297,7 @@ def _iter_ingest_files(path: str) -> Iterable[str]:
     If `path` is a directory, yields supported files recursively.
     """
 
-    path = os.path.abspath(os.path.normpath(path))
+    path = safe_abs_native(path)
 
     if os.path.isfile(path):
         if _is_supported_ingest_file(path):

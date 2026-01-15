@@ -10,7 +10,7 @@ import httpx
 from .config import Settings
 
 
-def _looks_like_rate_limit_error(exc: Exception) -> bool:
+def looks_like_rate_limit_error(exc: Exception) -> bool:
     msg = str(exc).lower()
     needles = [
         "resource_exhausted",
@@ -22,6 +22,10 @@ def _looks_like_rate_limit_error(exc: Exception) -> bool:
     return any(n in msg for n in needles)
 
 
+# Back-compat: older internal name.
+_looks_like_rate_limit_error = looks_like_rate_limit_error
+
+
 class FallbackChatModel:
     def __init__(self, primary: Any, fallback: Any | None):
         self._primary = primary
@@ -31,7 +35,7 @@ class FallbackChatModel:
         try:
             return self._primary.invoke(input, *args, **kwargs)
         except Exception as e:  # noqa: BLE001
-            if self._fallback is None or not _looks_like_rate_limit_error(e):
+            if self._fallback is None or not looks_like_rate_limit_error(e):
                 raise
             return self._fallback.invoke(input, *args, **kwargs)
 

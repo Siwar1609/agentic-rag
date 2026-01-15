@@ -6,6 +6,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage
 from mcp.server.fastmcp import FastMCP
 
+from .path_utils import safe_abs_native, safe_abs_standard
 from .rag import ingest_docs, ingest_paths
 from .runtime import ensure_session_id, get_runtime
 
@@ -44,40 +45,43 @@ def register_tools(mcp: FastMCP) -> None:
         """List files under a directory."""
         import os
 
-        path = os.path.abspath(os.path.normpath(path))
-        if not os.path.isdir(path):
-            raise ValueError(f"Not a directory: {path}")
+        path_native = safe_abs_native(path)
+        if not os.path.isdir(path_native):
+            raise ValueError(f"Not a directory: {safe_abs_standard(path)}")
         items = []
-        for name in os.listdir(path):
-            full = os.path.join(path, name)
+        for name in os.listdir(path_native):
+            full = os.path.join(path_native, name)
             items.append({"name": name, "is_dir": os.path.isdir(full)})
         items = sorted(items, key=lambda x: (not x["is_dir"], x["name"]))
-        return {"path": path, "items": items}
+        return {"path": safe_abs_standard(path_native), "items": items}
 
     @mcp.tool()
     def fs_read_text(path: str, max_bytes: int = 200_000) -> dict[str, Any]:
         """Read a UTF-8 text file."""
         import os
 
-        path = os.path.abspath(os.path.normpath(path))
-        if not os.path.isfile(path):
-            raise ValueError(f"Not a file: {path}")
-        with open(path, "rb") as f:
+        path_native = safe_abs_native(path)
+        if not os.path.isfile(path_native):
+            raise ValueError(f"Not a file: {safe_abs_standard(path)}")
+        with open(path_native, "rb") as f:
             data = f.read(max_bytes)
-        return {"path": path, "text": data.decode("utf-8", errors="replace")}
+        return {
+            "path": safe_abs_standard(path_native),
+            "text": data.decode("utf-8", errors="replace"),
+        }
 
     @mcp.tool()
     def fs_search_text(root: str, query: str, limit: int = 20) -> dict[str, Any]:
         """Search for a substring in text files under a directory."""
         import os
 
-        root = os.path.abspath(os.path.normpath(root))
-        if not os.path.isdir(root):
-            raise ValueError(f"Not a directory: {root}")
+        root_native = safe_abs_native(root)
+        if not os.path.isdir(root_native):
+            raise ValueError(f"Not a directory: {safe_abs_standard(root)}")
 
         matches: list[dict[str, Any]] = []
         q = query.lower()
-        for base, _, files in os.walk(root):
+        for base, _, files in os.walk(root_native):
             for name in files:
                 low = name.lower()
                 if not (
@@ -91,7 +95,7 @@ def register_tools(mcp: FastMCP) -> None:
                 except OSError:
                     continue
                 if q in text.lower():
-                    matches.append({"path": os.path.abspath(os.path.normpath(path))})
+                    matches.append({"path": safe_abs_standard(path)})
                     if len(matches) >= limit:
                         return {"query": query, "matches": matches}
         return {"query": query, "matches": matches}
@@ -120,8 +124,8 @@ def register_tools(mcp: FastMCP) -> None:
             embeddings=embeddings,
         )
         return {
-            "docs_dir": runtime.settings.docs_dir,
-            "chroma_dir": runtime.settings.chroma_dir,
+            "docs_dir": safe_abs_standard(runtime.settings.docs_dir),
+            "chroma_dir": safe_abs_standard(runtime.settings.chroma_dir),
             "chunks": count,
         }
 
@@ -175,8 +179,8 @@ def register_tools(mcp: FastMCP) -> None:
             embeddings=embeddings,
         )
         return {
-            "paths": ingest_targets,
-            "chroma_dir": target_chroma_dir,
+            "paths": [safe_abs_standard(p) for p in ingest_targets],
+            "chroma_dir": safe_abs_standard(target_chroma_dir),
             "chunks": count,
         }
 

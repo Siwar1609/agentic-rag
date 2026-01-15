@@ -16,6 +16,8 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
+from .path_utils import safe_abs_native, safe_abs_standard
+
 
 @dataclass(frozen=True)
 class Tool:
@@ -40,37 +42,43 @@ TOOLS: list[Tool] = [
 
 
 def _safe_norm(path: str) -> str:
-    return os.path.abspath(os.path.normpath(path))
+    return safe_abs_native(path)
 
 
 def fs_list(path: str) -> dict[str, Any]:
-    path = _safe_norm(path)
-    if not os.path.isdir(path):
-        raise ValueError(f"Not a directory: {path}")
+    native = _safe_norm(path)
+    if not os.path.isdir(native):
+        raise ValueError(f"Not a directory: {safe_abs_standard(path)}")
     items = []
-    for name in os.listdir(path):
-        full = os.path.join(path, name)
+    for name in os.listdir(native):
+        full = os.path.join(native, name)
         items.append({"name": name, "is_dir": os.path.isdir(full)})
-    return {"path": path, "items": sorted(items, key=lambda x: (not x["is_dir"], x["name"]))}
+    return {
+        "path": safe_abs_standard(native),
+        "items": sorted(items, key=lambda x: (not x["is_dir"], x["name"])),
+    }
 
 
 def fs_read_text(path: str, max_bytes: int = 200_000) -> dict[str, Any]:
-    path = _safe_norm(path)
-    if not os.path.isfile(path):
-        raise ValueError(f"Not a file: {path}")
-    with open(path, "rb") as f:
+    native = _safe_norm(path)
+    if not os.path.isfile(native):
+        raise ValueError(f"Not a file: {safe_abs_standard(path)}")
+    with open(native, "rb") as f:
         data = f.read(max_bytes)
-    return {"path": path, "text": data.decode("utf-8", errors="replace")}
+    return {
+        "path": safe_abs_standard(native),
+        "text": data.decode("utf-8", errors="replace"),
+    }
 
 
 def fs_search_text(root: str, query: str, limit: int = 20) -> dict[str, Any]:
-    root = _safe_norm(root)
-    if not os.path.isdir(root):
-        raise ValueError(f"Not a directory: {root}")
+    native_root = _safe_norm(root)
+    if not os.path.isdir(native_root):
+        raise ValueError(f"Not a directory: {safe_abs_standard(root)}")
 
     matches: list[dict[str, Any]] = []
     q = query.lower()
-    for base, _, files in os.walk(root):
+    for base, _, files in os.walk(native_root):
         for name in files:
             low = name.lower()
             if not (low.endswith(".txt") or low.endswith(".md") or low.endswith(".py")):
@@ -82,19 +90,14 @@ def fs_search_text(root: str, query: str, limit: int = 20) -> dict[str, Any]:
             except OSError:
                 continue
             if q in text.lower():
-                matches.append({"path": _safe_norm(path)})
+                matches.append({"path": safe_abs_standard(path)})
                 if len(matches) >= limit:
                     return {"query": query, "matches": matches}
     return {"query": query, "matches": matches}
 
 
 def _tool_list() -> dict[str, Any]:
-    return {
-        "tools": [
-            {"name": t.name, "description": t.description}
-            for t in TOOLS
-        ]
-    }
+    return {"tools": [{"name": t.name, "description": t.description} for t in TOOLS]}
 
 
 def _tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
