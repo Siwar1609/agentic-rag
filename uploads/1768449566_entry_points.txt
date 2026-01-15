@@ -1,0 +1,9 @@
+[console_scripts]
+agenticrag-api = agentic_rag.fastapi_server:main
+agenticrag-chat = agentic_rag.cli:main
+agenticrag-http = agentic_rag.combined_http_server:main
+agenticrag-ingest = agentic_rag.ingest:main
+agenticrag-mcp = agentic_rag.mcp_server:main
+agenticrag-mcp-http = agentic_rag.mcp_server_http:main
+agenticrag-mcp-std = agentic_rag.mcp_server_std:main
+agenticrag-start = agentic_rag.launcher:main

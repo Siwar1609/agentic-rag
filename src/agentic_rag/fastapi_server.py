@@ -1,11 +1,15 @@
 from __future__ import annotations
-
+from fastapi import UploadFile, File
+import os
+import shutil
+from pathlib import Path
 import argparse
 import os
 import sys
 from contextlib import asynccontextmanager
 from typing import Any
 import re
+import time
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
@@ -353,8 +357,23 @@ def api_docs_ingest(request: DocsIngestRequest | None = None) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         status, payload = _friendly_embeddings_http_error(e)
         raise HTTPException(status_code=status, detail=payload) from e
+@app.post("/upload/")
+async def upload_file(file: UploadFile = File(...)):
+    upload_dir = Path("uploads")
+    upload_dir.mkdir(exist_ok=True)
 
+    filename = f"{int(time.time())}_{file.filename}"
+    file_path = upload_dir / filename
 
+    with open(file_path, "wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+
+    return {
+        "filename": file.filename,
+        "file_path": str(file_path.resolve()),
+        "content_type": file.content_type,
+        "size": file_path.stat().st_size
+    }
 @app.post("/docs/ingest-path")
 def api_docs_ingest_path(request: DocsIngestRequest) -> dict[str, Any]:
     """Ingest documents from explicit file/folder paths."""
@@ -364,6 +383,7 @@ def api_docs_ingest_path(request: DocsIngestRequest) -> dict[str, Any]:
             detail="Provide at least one of: path, paths, docs_dir",
         )
     return api_docs_ingest(request)
+
 
 
 @app.post("/chat", response_model=ChatResponse)
